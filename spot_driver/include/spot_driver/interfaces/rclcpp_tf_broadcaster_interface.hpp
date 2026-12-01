@@ -2,8 +2,8 @@
 
 #pragma once
 
-#include <tf2_ros/static_transform_broadcaster.h>
-#include <tf2_ros/transform_broadcaster.h>
+#include <tf2_ros/static_transform_broadcaster.hpp>
+#include <tf2_ros/transform_broadcaster.hpp>
 #include <rclcpp/node.hpp>
 #include <spot_driver/interfaces/tf_broadcaster_interface_base.hpp>
 

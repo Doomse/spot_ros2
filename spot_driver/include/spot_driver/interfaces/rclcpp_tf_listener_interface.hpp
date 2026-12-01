@@ -2,8 +2,8 @@
 
 #pragma once
 
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
 #include <rclcpp/duration.hpp>
 #include <rclcpp/node.hpp>
 #include <spot_driver/interfaces/tf_listener_interface_base.hpp>

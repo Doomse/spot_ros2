@@ -2,8 +2,8 @@
 
 #include <tf2/exceptions.hpp>
 #include <tf2/time.hpp>
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
 #include <memory>
 #include <spot_driver/interfaces/rclcpp_tf_listener_interface.hpp>
 #include <tl/expected.hpp>
