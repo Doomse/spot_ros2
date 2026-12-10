@@ -44,7 +44,7 @@ class ImagesMiddlewareHandle : public SpotImagePublisher::MiddlewareHandle {
 
   rclcpp::QoS makePublisherQoS(size_t const publisherHistoryDepth) const {
     // Images should be published as volatile & best_effort to reduce overhead
-    return rclcpp::QoS(publisherHistoryDepth).durability_volatile().best_effort();
+    return rclcpp::QoS(publisherHistoryDepth).durability_volatile();
   }
 
   /**
