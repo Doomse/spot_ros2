@@ -45,6 +45,37 @@ endforeach()
 find_package(bosdyn REQUIRED)
 find_package(OpenCV 4 REQUIRED)
 
+# Save the full (all-modules) link interface: a later find_package(OpenCV COMPONENTS ...)
+# call rewrites ${OpenCV_LIBS}, which the spot_api and image_stitcher targets still need.
+set(SPOT_OPENCV_LIBS_FULL ${OpenCV_LIBS})
+set(SPOT_OPENCV_INCLUDE_DIRS_FULL ${OpenCV_INCLUDE_DIRS})
+
+###
+# Optional: CUDA-enabled OpenCV modules for the GPU seam finder in image_stitcher
+###
+option(SPOT_STITCHER_ENABLE_GPU_SEAMER
+  "Use cv::detail::GraphCutSeamFinderGpu in image_stitcher when OpenCV provides it" ON)
+
+set(SPOT_STITCHER_HAS_OPENCV_CUDA OFF)
+if(SPOT_STITCHER_ENABLE_GPU_SEAMER)
+  find_package(OpenCV 4 QUIET COMPONENTS cudaimgproc cudaarithm)
+  # Check the resolved module list rather than component-specific _FOUND variables,
+  # which differ between OpenCV releases.
+  list(FIND OpenCV_LIB_COMPONENTS opencv_cudaimgproc _spot_cv_cudaimgproc)
+  list(FIND OpenCV_LIB_COMPONENTS opencv_cudaarithm  _spot_cv_cudaarithm)
+  if(_spot_cv_cudaimgproc GREATER -1 AND _spot_cv_cudaarithm GREATER -1)
+    set(SPOT_STITCHER_HAS_OPENCV_CUDA ON)
+    message(STATUS "spot_driver: OpenCV CUDA modules found -> GraphCutSeamFinderGpu enabled")
+  else()
+    message(STATUS "spot_driver: OpenCV CUDA modules not found -> image_stitcher falls back to DpSeamFinder (CPU)")
+  endif()
+  unset(_spot_cv_cudaimgproc)
+  unset(_spot_cv_cudaarithm)
+  # Restore the full link interface for the remaining targets.
+  set(OpenCV_LIBS ${SPOT_OPENCV_LIBS_FULL})
+  set(OpenCV_INCLUDE_DIRS ${SPOT_OPENCV_INCLUDE_DIRS_FULL})
+endif()
+
 ###
 # Spot API
 ###
@@ -292,6 +323,12 @@ target_include_directories(image_stitcher_node
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(image_stitcher_node PUBLIC image_stitcher)
+if(SPOT_STITCHER_HAS_OPENCV_CUDA)
+  target_compile_definitions(image_stitcher PRIVATE SPOT_STITCHER_HAS_OPENCV_CUDA=1)
+  # Explicit, so the link does not depend on whether OpenCVConfig put the CUDA
+  # modules into the default ${OpenCV_LIBS} list for this release.
+  target_link_libraries(image_stitcher PUBLIC opencv_cudaimgproc opencv_cudaarithm)
+endif()
 
 ament_python_install_package(${PROJECT_NAME})
 install(

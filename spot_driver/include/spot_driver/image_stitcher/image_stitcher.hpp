@@ -15,6 +15,9 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/matx.hpp>
 #include <opencv2/core/types.hpp>
+#include <opencv2/core/cuda.hpp>
+#include <opencv2/core/ocl.hpp>
+#include <opencv2/opencv_modules.hpp>
 #include <opencv2/stitching/detail/blenders.hpp>
 #include <opencv2/stitching/detail/exposure_compensate.hpp>
 #include <opencv2/stitching/detail/seam_finders.hpp>
@@ -30,6 +33,15 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+// The GPU seam finder is only usable when our own CMake detection AND OpenCV's build agree
+// that opencv_cudaimgproc is present. HAVE_OPENCV_CUDAIMGPROC comes from opencv_modules.hpp,
+// which is exactly the macro OpenCV itself uses to guard GraphCutSeamFinderGpu.
+#if defined(SPOT_STITCHER_HAS_OPENCV_CUDA) && defined(HAVE_OPENCV_CUDAIMGPROC)
+#define SPOT_STITCHER_HAS_GPU_SEAMER 1
+#else
+#define SPOT_STITCHER_HAS_GPU_SEAMER 0
+#endif
 
 /**
 virtual camera intrinsics
@@ -129,8 +141,18 @@ struct MiddleCamera {
   MiddleCamera(const cv::Matx33d& virtual_intrinsics, const cv::Vec3d& plane_normal, double plane_distance,
                int row_padding, const Transform& body_tform_left, const Transform& body_tform_right,
                const CameraInfo& info_left, const CameraInfo& info_right);
+
+  // The seam finder is now held by unique_ptr, so MiddleCamera is move-only.
+  // std::optional<MiddleCamera> in ImageStitcher relies on the move assignment below.
+  MiddleCamera(MiddleCamera&&) = default;
+  MiddleCamera& operator=(MiddleCamera&&) = default;
+  MiddleCamera(const MiddleCamera&) = delete;
+  MiddleCamera& operator=(const MiddleCamera&) = delete;
+
   Image::SharedPtr stitch(const std::shared_ptr<const Image>& left, const std::shared_ptr<const Image>& right);
   Transform getTransform();
+
+  const char* seamFinderName() const;
 
  private:
   /* Transforms used to compute the homographies */
@@ -155,9 +177,12 @@ struct MiddleCamera {
   /* Parts of the stitching pipeline that make the images look good */
   // Color corrects the images between each other
   cv::detail::BlocksGainCompensator compensator_;
-  // In the default opencv stitching pipeline they use GraphCut for seam finding
-  // which is slower than Dp. In testing, Dp seemed to work well for this use case.
-  cv::detail::DpSeamFinder seamer_;
+  // Seam finder, chosen at construction time:
+  //   - cv::detail::GraphCutSeamFinderGpu when OpenCV was built with CUDA (GPU cost
+  //     computation, CPU max-flow) - better seams, tiled 256x256
+  //   - cv::detail::DpSeamFinder(COLOR_GRAD) otherwise - fast, CPU only
+  // Both derive from cv::detail::SeamFinder, so the call site is unchanged.
+  std::unique_ptr<cv::detail::SeamFinder> seamer_;
   // Final blending of the two images along the seam line
   cv::detail::MultiBandBlender blender_;
 };

@@ -188,6 +188,31 @@ cv::Matx33d computeHomography(const cv::Matx33d& Km, const cv::Matx33d& Kc, cons
   H /= H(2, 2);
   return H;
 }
+
+// Enable OpenCL once per process; no-op if no device is available.
+bool enableGpuBackend() {
+  static const bool enabled = [] {
+    if (!cv::ocl::haveOpenCL()) {
+      return false;
+    }
+    cv::ocl::setUseOpenCL(true);
+    return cv::ocl::useOpenCL();
+  }();
+  return enabled;
+}
+
+// Seam finder selection: CUDA when compiled in and a device is actually present.
+std::unique_ptr<cv::detail::SeamFinder> makeSeamFinder() {
+#if SPOT_STITCHER_HAS_GPU_SEAMER
+  if (cv::cuda::getCudaEnabledDeviceCount() > 0) {
+    // COST_COLOR_GRAD is the closest match to the previous DpSeamFinder(COLOR_GRAD) behaviour.
+    return std::make_unique<cv::detail::GraphCutSeamFinderGpu>(
+        cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+  }
+#endif
+  return std::make_unique<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
+}
+
 }  // namespace
 
 namespace spot_ros2 {
@@ -292,7 +317,11 @@ MiddleCamera::MiddleCamera(const cv::Matx33d& virtual_intrinsics, const cv::Vec3
       warped_images_s_(2),
       warped_masks_(2),
       level_masks_(2),
+      seamer_{makeSeamFinder()},
       result_size_{static_cast<int>(info_left.width), static_cast<int>(info_left.height) + row_padding} {
+  // Enable GPU backend if possible
+  enableGpuBackend();
+  
   /**
    * The math behind these homography computations for the virtual camera can be found here
    * https://docs.opencv.org/4.x/d9/dab/tutorial_homography.html#tutorial_homography_Demo3
@@ -332,9 +361,13 @@ Image::SharedPtr MiddleCamera::stitch(const std::shared_ptr<const Image>& left,
   const auto scene_right = cv_bridge::toCvShare(left, sensor_msgs::image_encodings::BGR8);
   const auto scene_left = cv_bridge::toCvShare(right, sensor_msgs::image_encodings::BGR8);
 
+  cv::UMat scene_left_mat, scene_right_mat;
+  scene_left->image.copyTo(scene_left_mat);
+  scene_right->image.copyTo(scene_right_mat);
+
   // Transform the images into the virtual center camera space
-  cv::warpPerspective(scene_left->image, warped_images_[0], homography_[0], result_size_);
-  cv::warpPerspective(scene_right->image, warped_images_[1], homography_[1], result_size_);
+  cv::warpPerspective(scene_left_mat, warped_images_[0], homography_[0], result_size_);
+  cv::warpPerspective(scene_right_mat, warped_images_[1], homography_[1], result_size_);
 
   // Color compensate the images so they blend better
   compensator_.feed(corners_, warped_images_, level_masks_);
@@ -348,7 +381,7 @@ Image::SharedPtr MiddleCamera::stitch(const std::shared_ptr<const Image>& left,
     warped_images_[ndx].convertTo(warped_images_f_[ndx], CV_32F);
   }
   // Find optimal seams to cut at
-  seamer_.find(warped_images_f_, corners_, warped_masks_);
+  seamer_->find(warped_images_f_, corners_, warped_masks_);
 
   // Blend the images together around the seam
   // Tell the blender to consider the whole warped image for blending
@@ -372,6 +405,15 @@ Transform MiddleCamera::getTransform() {
   geometry_msgs::msg::Transform msg;
   convertToRos(body_tform_virtual_, msg);
   return msg;
+}
+
+const char* MiddleCamera::seamFinderName() const {
+#if SPOT_STITCHER_HAS_GPU_SEAMER
+  if (dynamic_cast<const cv::detail::GraphCutSeamFinderGpu*>(seamer_.get()) != nullptr) {
+    return "GraphCutSeamFinderGpu";
+  }
+#endif
+  return "DpSeamFinder";
 }
 
 ImageStitcher::ImageStitcher(std::unique_ptr<CameraSynchronizerBase> synchronizer,
@@ -424,6 +466,7 @@ void ImageStitcher::callback(const std::shared_ptr<const Image>& image_left,
                            body_tform_right->transform,
                            *info_left,
                            *info_right};
+    logger_->logInfo("Using the image seamer: " + std::string(camera_->seamFinderName()));
     // Virtual camera transform only has to be broadcast once since it is static wrt the body
     camera_handle_->broadcast(camera_->getTransform(), info_left->header.stamp);
   }
