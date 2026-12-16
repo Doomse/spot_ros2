@@ -17,7 +17,6 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/core/matx.hpp>
 #include <opencv2/core/quaternion.hpp>
-#include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/stitching/detail/camera.hpp>
 #include <std_msgs/msg/detail/header__builder.hpp>
