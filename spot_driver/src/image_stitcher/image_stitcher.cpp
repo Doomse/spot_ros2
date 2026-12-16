@@ -466,6 +466,7 @@ void ImageStitcher::callback(const std::shared_ptr<const Image>& image_left,
                            body_tform_right->transform,
                            *info_left,
                            *info_right};
+    logger_->logInfo("Using OpenCL: " + std::string(cv::ocl::useOpenCL() ? "Yes" : "No"));
     logger_->logInfo("Using the image seamer: " + std::string(camera_->seamFinderName()));
     // Virtual camera transform only has to be broadcast once since it is static wrt the body
     camera_handle_->broadcast(camera_->getTransform(), info_left->header.stamp);
